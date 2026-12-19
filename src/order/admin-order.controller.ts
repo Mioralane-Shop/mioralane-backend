@@ -2,6 +2,7 @@ import mongoose, { PipelineStage } from 'mongoose';
 import { Response } from 'express';
 import { OrderStatus } from '../enums/order-status.enum';
 import { UserModel } from '../auth/user.model';
+import { AdminModel } from '../admin/admin.model';
 import { Order } from './order.model';
 import { Product } from '../product/product.model';
 import { Combo } from '../combo/combo.model';
@@ -96,6 +97,13 @@ type RawOrderRecord = {
   paymentMethod?: 'cash_on_delivery';
   paymentStatus?: 'pending' | 'paid' | 'failed';
   orderStatus?: OrderStatus;
+  statusHistory?: Array<{
+    status: OrderStatus;
+    changedBy?: string;
+    resolvedActorName?: string;
+    timestamp: Date | string;
+    note?: string;
+  }>;
   createdAt?: string | Date;
   updatedAt?: string | Date;
   containsPreOrder?: boolean;
@@ -120,12 +128,28 @@ type AdminOrderSummary = {
   orderStatus: OrderStatus;
   status: OrderStatus;
   trackingStatus: OrderStatus;
+  statusHistory?: Array<{
+    status: OrderStatus;
+    changedBy?: string;
+    /** Human-readable display name resolved from the admin record. */
+    resolvedActorName?: string;
+    timestamp: string | Date;
+    note?: string;
+  }>;
   containsPreOrder?: boolean;
   expectedReadinessDate?: string | Date;
 };
 
 type AdminOrderDetail = AdminOrderSummary & {
   userId?: string;
+  statusHistory?: Array<{
+    status: OrderStatus;
+    changedBy?: string;
+    /** Human-readable display name resolved from the admin record. */
+    resolvedActorName?: string;
+    timestamp: string | Date;
+    note?: string;
+  }>;
   shippingAddress: {
     name: string;
     phone: string;
@@ -346,6 +370,7 @@ const formatOrder = (order: RawOrderRecord): AdminOrderSummary | AdminOrderDetai
     containsPreOrder:
       order.containsPreOrder ?? items.some((item) => item.fulfillmentType === 'pre_order'),
     expectedReadinessDate: order.expectedReadinessDate,
+    statusHistory: order.statusHistory,
   };
 
   if (!order.shippingAddress) {
@@ -355,6 +380,7 @@ const formatOrder = (order: RawOrderRecord): AdminOrderSummary | AdminOrderDetai
   return {
     ...base,
     userId: customerUser?.id,
+    statusHistory: order.statusHistory,
     shippingAddress: {
       name: shippingName,
       phone: shippingPhone,
@@ -505,8 +531,50 @@ export const getAdminOrderById = async (
     .lean()
     .exec();
 
+  // Resolve admin identities stored in statusHistory.changedBy so the UI
+  // never has to display a raw MongoDB ObjectId.
+  //
+  // One batched query covers all entries: collect the distinct IDs that look
+  // like ObjectIds, fetch matching admin records, then annotate each entry
+  // with a display name in priority order: name → email → undefined.
+  // Entries whose changedBy is absent, non-ObjectId, or belongs to a deleted
+  // admin receive no resolvedActorName; the UI falls back to "Admin".
+  const rawHistory = order.statusHistory ?? [];
+  const adminIdStrings = [
+    ...new Set(
+      rawHistory
+        .map((e) => e.changedBy)
+        .filter((id): id is string => typeof id === 'string' && mongoose.Types.ObjectId.isValid(id))
+    ),
+  ];
+
+  const adminNameMap = new Map<string, string>();
+
+  if (adminIdStrings.length > 0) {
+    const admins = await AdminModel.find({ _id: { $in: adminIdStrings } })
+      .select('name email')
+      .lean()
+      .exec();
+
+    for (const admin of admins) {
+      const displayName =
+        (admin as { name?: string; email?: string }).name?.trim() ||
+        (admin as { name?: string; email?: string }).email?.trim();
+
+      if (displayName) {
+        adminNameMap.set((admin._id as mongoose.Types.ObjectId).toString(), displayName);
+      }
+    }
+  }
+
+  const resolvedHistory = rawHistory.map((entry) => ({
+    ...entry,
+    resolvedActorName: entry.changedBy ? (adminNameMap.get(entry.changedBy) ?? undefined) : undefined,
+  }));
+
   const responseOrder = formatOrder({
     ...order,
+    statusHistory: resolvedHistory,
     user: customer
       ? {
         _id: customer._id,
@@ -673,6 +741,14 @@ export const updateAdminOrderStatus = async (
       }
 
       order.orderStatus = nextStatus;
+      order.statusHistory = [
+        ...(order.statusHistory ?? []),
+        {
+          status: nextStatus,
+          changedBy: req.user?.id,
+          timestamp: new Date(),
+        },
+      ] as typeof order.statusHistory;
       await order.save({ session });
 
       // Shares the transaction: a failed status change never leaves a

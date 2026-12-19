@@ -223,20 +223,23 @@ const main = async (): Promise<void> => {
   );
 
   check(
-    'the enum has the five expected members (no CONFIRMED — it is PROCESSING)',
-    allStatuses.length === 5 && !allStatuses.includes('confirmed' as OrderStatus),
+    'the enum has the six expected members including CONFIRMED',
+    allStatuses.length === 6 && allStatuses.includes('confirmed' as OrderStatus),
     allStatuses.join(', ')
   );
   check(
-    'exactly five transitions are allowed',
-    allowedPairs.length === 5,
+    'exactly seven transitions are allowed',
+    allowedPairs.length === 7,
     allowedPairs.join(', ')
   );
   check(
     'the allowed set is exactly the documented progression',
-    ['pending->processing', 'pending->cancelled', 'processing->shipped', 'processing->cancelled', 'shipped->delivered'].every(
-      (pair) => allowedPairs.includes(pair)
-    ),
+    [
+      'pending->confirmed', 'pending->cancelled',
+      'confirmed->processing', 'confirmed->cancelled',
+      'processing->shipped', 'processing->cancelled',
+      'shipped->delivered',
+    ].every((pair) => allowedPairs.includes(pair)),
     allowedPairs.join(', ')
   );
   check(

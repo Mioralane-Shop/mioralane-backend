@@ -556,6 +556,12 @@ export const createOrder = async (req: AuthenticatedRequest, res: Response): Pro
             paymentMethod,
             paymentStatus: 'pending',
             orderStatus: OrderStatus.PENDING,
+            statusHistory: [
+              {
+                status: OrderStatus.PENDING,
+                timestamp: new Date(),
+              },
+            ],
             containsPreOrder,
             expectedReadinessDate,
             preOrderReservationsReleased: false,
