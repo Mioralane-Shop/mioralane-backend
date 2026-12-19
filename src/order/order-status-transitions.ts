@@ -1,32 +1,23 @@
 import { OrderStatus } from '../enums/order-status.enum';
 
 /**
- * Allowed order-status transitions (P1.3, R4).
+ * Allowed order-status transitions.
  *
- * ## Why this exists
- *
- * `updateAdminOrderStatus` validated only that the submitted value was *a*
- * status (`admin-order.controller.ts:536` → `isValidOrderStatus`), never that
- * it was a legal *next* status. So `DELIVERED → CANCELLED` was accepted, and
- * that branch restores stock — inflating inventory for goods the customer had
- * already received. `PENDING → DELIVERED` and `DELIVERED → SHIPPED` were
- * equally reachable. The admin UI presumably only offers sensible actions, which
- * is exactly the "the UI is the control" gap: the API accepted states the UI
- * would not have produced.
- *
- * ## Rules
+ * ## Lifecycle
  *
  * ```
- *   pending    -> processing | cancelled
- *   processing -> shipped    | cancelled
+ *   pending    -> confirmed | cancelled
+ *   confirmed  -> processing | cancelled
+ *   processing -> shipped   | cancelled
  *   shipped    -> delivered
  *   delivered  -> (terminal)
  *   cancelled  -> (terminal)
  * ```
  *
- * Note the enum member is **`PROCESSING`**, not `CONFIRMED` — that name does not
- * exist in `src/enums/order-status.enum.ts`, and inventing it here would have
- * produced a matrix that silently never matched.
+ * `CONFIRMED` is a distinct acknowledgement stage between `PENDING` (order
+ * received, not yet reviewed) and `PROCESSING` (preparation underway). This
+ * prevents skipping the admin review step and gives the customer a clear
+ * confirmation signal before fulfilment work begins.
  *
  * Returns and refunds are deliberately out of scope: a delivered order that comes
  * back needs its own `RETURNED` state and its own stock policy, not a reuse of
@@ -34,7 +25,8 @@ import { OrderStatus } from '../enums/order-status.enum';
  * shipped it" indistinguishable in the ledger).
  */
 const ALLOWED_TRANSITIONS: Readonly<Record<OrderStatus, readonly OrderStatus[]>> = {
-  [OrderStatus.PENDING]: [OrderStatus.PROCESSING, OrderStatus.CANCELLED],
+  [OrderStatus.PENDING]: [OrderStatus.CONFIRMED, OrderStatus.CANCELLED],
+  [OrderStatus.CONFIRMED]: [OrderStatus.PROCESSING, OrderStatus.CANCELLED],
   [OrderStatus.PROCESSING]: [OrderStatus.SHIPPED, OrderStatus.CANCELLED],
   [OrderStatus.SHIPPED]: [OrderStatus.DELIVERED],
   [OrderStatus.DELIVERED]: [],

@@ -70,15 +70,51 @@ export interface IOrder {
   paymentMethod: PaymentMethod;
   paymentStatus: PaymentStatus;
   orderStatus: OrderStatus;
+  /** Chronological log of every status the order has passed through. */
+  statusHistory: IOrderStatusHistoryEntry[];
   containsPreOrder?: boolean;
   expectedReadinessDate?: Date;
   preOrderReservationsReleased?: boolean;
+}
+
+export interface IOrderStatusHistoryEntry {
+  status: OrderStatus;
+  /** The admin or system actor who set this status. */
+  changedBy?: string;
+  /** ISO timestamp — stored as Date, serialised to string in toJSON. */
+  timestamp: Date;
+  note?: string;
 }
 
 export interface IOrderDocument extends IOrder, Document {
   createdAt: Date;
   updatedAt: Date;
 }
+
+const OrderStatusHistoryEntrySchema = new Schema<IOrderStatusHistoryEntry>(
+  {
+    status: {
+      type: String,
+      enum: Object.values(OrderStatus),
+      required: true,
+    },
+    changedBy: {
+      type: String,
+      trim: true,
+      default: undefined,
+    },
+    timestamp: {
+      type: Date,
+      required: true,
+    },
+    note: {
+      type: String,
+      trim: true,
+      default: undefined,
+    },
+  },
+  { _id: false }
+);
 
 const OrderItemSchema = new Schema<IOrderItem>(
   {
@@ -345,6 +381,10 @@ const OrderSchema = new Schema<IOrderDocument>(
       default: OrderStatus.PENDING,
       index: true,
     },
+    statusHistory: {
+      type: [OrderStatusHistoryEntrySchema],
+      default: [],
+    },
     containsPreOrder: {
       type: Boolean,
       default: false,
@@ -411,6 +451,17 @@ const OrderSchema = new Schema<IOrderDocument>(
         r.status = r.orderStatus;
         r.trackingStatus = r.orderStatus;
         r.orderId = r.orderNumber;
+
+        // Serialise statusHistory timestamp Dates to ISO strings for clients.
+        if (Array.isArray(r.statusHistory)) {
+          r.statusHistory = (r.statusHistory as Array<Record<string, unknown>>).map((entry) => ({
+            ...entry,
+            timestamp:
+              entry.timestamp instanceof Date
+                ? entry.timestamp.toISOString()
+                : entry.timestamp,
+          }));
+        }
 
         return r;
       },
